@@ -1,0 +1,13 @@
+services:
+  prompt-studio:
+    build: .
+    ports:
+      - "8000:8000"
+    env_file:
+      - .env
+    volumes:
+      # 页面「设置」中保存的模型配置写回宿主机 .env,容器重建后不丢失
+      - ./.env:/app/.env
+      # 新增/修改技能后重启容器即可生效,无需重新 build
+      - ./skills:/app/skills
+    restart: unless-stopped

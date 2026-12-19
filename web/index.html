@@ -1,0 +1,104 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Prompt Studio · 提示词优化助手</title>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>✦</text></svg>" />
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <div class="app">
+    <aside class="sidebar">
+      <div class="brand">
+        <span class="brand-mark">✦</span>
+        <div>
+          <div class="brand-name">Prompt Studio</div>
+          <div class="brand-sub">提示词优化助手</div>
+        </div>
+      </div>
+
+      <div class="section-label">提示词技能</div>
+      <div id="skill-list" class="skill-list"></div>
+
+      <button id="new-chat" class="new-chat-btn">＋ 新的对话</button>
+
+      <div class="section-label">最近对话</div>
+      <div id="session-list" class="session-list"></div>
+
+      <div class="sidebar-footer">
+        <button id="open-settings" class="ghost-btn">
+          <span class="dot" id="llm-dot"></span>
+          <span id="llm-status-text">模型设置</span>
+        </button>
+      </div>
+    </aside>
+
+    <main class="main">
+      <header class="chat-header">
+        <div>
+          <h1 id="chat-title">新的对话</h1>
+          <p id="chat-subtitle" class="chat-subtitle"></p>
+        </div>
+        <span id="skill-badge" class="skill-badge"></span>
+      </header>
+
+      <div id="messages" class="messages">
+        <div id="welcome" class="welcome">
+          <div class="welcome-icon">✦</div>
+          <h2>把想法变成优质提示词</h2>
+          <p>选择左侧技能后,直接描述你想要的内容。助手会按技能规范引导你补全细节,最终生成可一键复制的提示词。</p>
+          <div id="welcome-examples" class="welcome-examples"></div>
+        </div>
+      </div>
+
+      <div class="composer-wrap">
+        <div id="unconfigured-banner" class="banner hidden">
+          尚未配置模型,请先在 <button class="link-btn" id="banner-settings">设置</button> 中填写 API 信息。
+        </div>
+        <form id="composer" class="composer">
+          <textarea id="input" rows="1" placeholder="描述你想要的画面或内容,例如:一只猫在窗台上晒太阳…" autofocus></textarea>
+          <button id="send" type="submit" class="send-btn" title="发送">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5"/><path d="m5 12 7-7 7 7"/></svg>
+          </button>
+        </form>
+        <div class="composer-hint">Enter 发送 · Shift+Enter 换行</div>
+      </div>
+    </main>
+  </div>
+
+  <div id="settings-modal" class="modal-backdrop hidden">
+    <div class="modal">
+      <div class="modal-header">
+        <h2>模型设置</h2>
+        <button id="close-settings" class="icon-btn" title="关闭">✕</button>
+      </div>
+      <p class="modal-sub">兼容 OpenAI 接口协议的服务均可使用。</p>
+      <label class="field">
+        <span>API URL</span>
+        <input id="set-api-url" type="text" placeholder="https://dashscope.aliyuncs.com/compatible-mode/v1" />
+      </label>
+      <label class="field">
+        <span>API Key <em id="key-hint"></em></span>
+        <input id="set-api-key" type="password" placeholder="留空则保持不变" autocomplete="off" />
+      </label>
+      <label class="field">
+        <span>模型</span>
+        <div class="model-row">
+          <input id="set-model" type="text" list="model-options" placeholder="模型名称" />
+          <datalist id="model-options"></datalist>
+          <button id="fetch-models" type="button" class="ghost-btn small">获取列表</button>
+        </div>
+      </label>
+      <div id="settings-error" class="form-error hidden"></div>
+      <div class="modal-actions">
+        <button id="save-settings" class="primary-btn">保存</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="toast" class="toast hidden"></div>
+
+  <script src="/app.js"></script>
+</body>
+</html>

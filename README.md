@@ -1,0 +1,104 @@
+# Prompt Studio · 提示词优化助手
+
+基于 [deepagents](https://github.com/langchain-ai/deepagents) 框架的提示词优化助手,包含 FastAPI 后端与轻量前端。选择提示词技能后,在对话框输入想法,Agent 会按技能规范引导你补全主体、动作、场景、构图、摄影风格等信息(附通俗解释与可选选项),最终生成可一键复制的优质提示词。
+
+内置技能:
+- **z-image-turbo-prompt** — Z-Image-Turbo 文生图正向提示词
+- **minimax-h3-prompt-standardizer** — MiniMax H3 视频提示词(文生视频/图生视频、分镜分段、对白与声音对齐)
+
+## 快速开始
+
+```bash
+# 1. 安装依赖(建议 Python 3.12)
+python3.12 -m venv .venv
+.venv/bin/pip install -r requirements.txt
+
+# 2. 配置模型(也可以启动后在页面右上角「设置」中填写)
+cp .env.example .env
+# 编辑 .env:LLM_API_URL / LLM_API_KEY / LLM_MODEL(OpenAI 兼容接口)
+
+# 3. 启动(前后端同一服务)
+PYTHONPATH=src .venv/bin/python -m app
+# 打开 http://localhost:8000
+```
+
+VS Code 中也可以直接在「运行和调试」面板选择 **Prompt Studio: 启动服务**(或热重载的开发模式),按 F5 启动、Shift+F5 停止,配置见 `.vscode/launch.json`。
+
+## 使用流程
+
+1. 左侧选择技能(如 `z-image-turbo-prompt`),点击「新的对话」。
+2. 输入想法,例如「一只猫在窗台上晒太阳」。
+3. Agent 对照技能规范指出缺失的关键信息,每轮最多 3 个问题,专业词汇附通俗解释和可挑选的选项。
+4. 信息足够后输出 `【最终提示词】`,前端渲染为独立卡片,点击「复制」即可粘贴到 ComfyUI 等生成工具。
+5. 继续对话可要求修改,Agent 会重新输出完整提示词。
+
+## 添加新技能
+
+在 `skills/` 下新建目录并放置 `SKILL.md`(YAML frontmatter 提供 `name` 与 `description`):
+
+```text
+skills/
+  my-new-skill/
+    SKILL.md
+```
+
+重启服务后,新技能自动出现在左侧技能列表;每个技能对应一个独立的 Deep Agent 实例与会话记忆。
+
+## API
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| GET | `/health` | 健康检查与模型配置状态 |
+| GET | `/api/skills` | 技能列表 |
+| GET/POST | `/api/sessions` | 会话列表 / 创建会话 |
+| DELETE | `/api/sessions/{id}` | 删除会话并清理 Agent 记忆 |
+| POST | `/api/chat` | 同步对话 |
+| POST | `/api/chat/stream` | SSE 流式对话(`thinking` / `text` / `done` / `error`) |
+| GET/PUT | `/api/settings/llm` | 读取 / 更新模型配置(写入 `.env`) |
+| POST | `/api/settings/llm/models` | 探测 OpenAI 兼容服务的模型列表 |
+
+`done` 事件的 `metadata.final_prompt` 为提取出的可复制提示词正文。
+
+## 测试
+
+```bash
+.venv/bin/pip install pytest pytest-asyncio
+.venv/bin/python -m pytest tests -q
+```
+
+## Docker 本地运行
+
+需要本机安装 Docker(Docker Desktop 或 OrbStack)。推荐用 Compose:
+
+```bash
+docker compose up -d --build   # 构建并后台启动,打开 http://localhost:8000
+docker compose logs -f         # 查看日志
+docker compose restart         # 修改 skills/ 后重启即可生效
+docker compose down            # 停止
+```
+
+`compose.yaml` 已挂载 `.env`(页面「设置」保存的模型配置持久化到宿主机)和 `skills/`(改技能无需重新 build)。
+
+也可以不用 Compose:
+
+```bash
+docker build -t prompt-studio .
+docker run -d -p 8000:8000 --env-file .env \
+  -v "$(pwd)/.env:/app/.env" -v "$(pwd)/skills:/app/skills" prompt-studio
+```
+
+## 项目结构
+
+```text
+src/
+  app.py                    # FastAPI 应用与 API 路由
+  agents/deep_agent.py      # 提示词优化 Deep Agent(按技能实例化)
+  services/prompt_skills.py # SKILL.md 技能注册表
+  services/agent_backend.py # 限定在 skills 目录的文件后端
+  services/llm_configuration.py # 运行时模型配置(.env 持久化)
+  schemas/                  # 请求 / 响应模型
+  utils/                    # 配置、日志、LLM 工厂
+skills/                     # 提示词技能(SKILL.md)
+web/                        # 前端(原生 HTML/CSS/JS,由后端托管)
+tests/                      # pytest 测试
+```
