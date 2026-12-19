@@ -56,3 +56,6 @@ data/chart_services.db?mode=ro
 .DS_Store
 Thumbs.db
 
+
+# Local conversation transcripts
+conversation/

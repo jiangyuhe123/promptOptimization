@@ -179,12 +179,14 @@ function renderSkills() {
   $("chat-subtitle").textContent = active ? active.description.slice(0, 60) + (active.description.length > 60 ? "…" : "") : "";
 }
 
-async function switchSkill(skillId) {
+function switchSkill(skillId) {
   if (skillId === state.activeSkillId) return;
   state.activeSkillId = skillId;
   localStorage.setItem("ps.skillId", skillId);
   renderSkills();
-  await newChat();
+  renderSessions();
+  // Keep the current conversation; the newly selected skill applies to the
+  // next message (or click 「新的对话」 to start fresh with it).
 }
 
 async function loadSessions() {
@@ -196,7 +198,7 @@ async function loadSessions() {
 function renderSessions() {
   const list = $("session-list");
   list.innerHTML = "";
-  const visible = state.sessions.filter((s) => s.skill_id === state.activeSkillId);
+  const visible = state.sessions;
   if (!visible.length) {
     list.innerHTML = `<div class="session-empty">暂无对话</div>`;
     return;
@@ -204,6 +206,8 @@ function renderSessions() {
   for (const session of visible) {
     const item = document.createElement("button");
     item.className = "session-item" + (session.id === state.sessionId ? " active" : "");
+    const skill = state.skills.find((s) => s.id === session.skill_id);
+    if (skill) item.title = `技能:${skill.name}`;
     const title = document.createElement("span");
     title.className = "session-title";
     title.textContent = session.title;
@@ -214,7 +218,12 @@ function renderSessions() {
     del.onclick = async (event) => {
       event.stopPropagation();
       await api(`/api/sessions/${session.id}`, { method: "DELETE" });
-      if (session.id === state.sessionId) { state.sessionId = null; state.messages = []; renderMessages(); }
+      if (session.id === state.sessionId) {
+        state.sessionId = null;
+        state.messages = [];
+        $("chat-title").textContent = "新的对话";
+        renderMessages();
+      }
       await loadSessions();
     };
     item.append(title, del);
@@ -223,18 +232,40 @@ function renderSessions() {
   }
 }
 
-function openSession(session) {
-  // Server keeps agent memory per session; browser keeps rendered transcript.
-  const cached = JSON.parse(localStorage.getItem(`ps.chat.${session.id}`) || "[]");
+async function openSession(session) {
   state.sessionId = session.id;
-  state.messages = cached;
   $("chat-title").textContent = session.title;
   renderSessions();
+  try {
+    const data = await api(`/api/sessions/${session.id}/messages`);
+    state.messages = (data.messages || []).map((m) => ({
+      role: m.role,
+      content: m.content,
+      finalPrompt: m.final_prompt || undefined,
+    }));
+  } catch {
+    state.messages = [];
+    toast("加载对话记录失败");
+  }
   renderMessages();
 }
 
 async function newChat() {
   if (!state.activeSkillId) return;
+  // Reuse an existing untouched empty session instead of piling up new ones.
+  const empty = state.sessions.find(
+    (s) => s.skill_id === state.activeSkillId && s.title === "新的对话"
+  );
+  if (empty) {
+    await openSession(empty);
+    $("input").focus();
+    return;
+  }
+  if (state.sessionId && !state.messages.length) {
+    // Current session is already empty; just keep it.
+    $("input").focus();
+    return;
+  }
   const session = await api("/api/sessions", {
     method: "POST",
     body: JSON.stringify({ skill_id: state.activeSkillId }),
@@ -245,11 +276,6 @@ async function newChat() {
   await loadSessions();
   renderMessages();
   $("input").focus();
-}
-
-function persistMessages() {
-  if (!state.sessionId) return;
-  localStorage.setItem(`ps.chat.${state.sessionId}`, JSON.stringify(state.messages.slice(-60)));
 }
 
 /* ---------------- Messages rendering ---------------- */
@@ -382,6 +408,7 @@ async function sendMessage(text) {
   if (state.streaming) return;
   if (!state.activeSkillId) { toast("请先选择技能"); return; }
   if (!state.sessionId) await newChat();
+  if (!state.sessionId) return;
 
   state.messages.push({ role: "user", content: text });
   const assistant = { role: "assistant", content: "", thinking: "" };
@@ -439,7 +466,6 @@ async function sendMessage(text) {
     if (error.message?.includes("尚未配置")) openSettings();
   } finally {
     setStreaming(false);
-    persistMessages();
     updateStreamingMessage(assistant);
     loadSessions().then(() => {
       const current = state.sessions.find((s) => s.id === state.sessionId);

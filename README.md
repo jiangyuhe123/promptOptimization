@@ -32,6 +32,8 @@ VS Code 中也可以直接在「运行和调试」面板选择 **Prompt Studio: 
 4. 信息足够后输出 `【最终提示词】`,前端渲染为独立卡片,点击「复制」即可粘贴到 ComfyUI 等生成工具。
 5. 继续对话可要求修改,Agent 会重新输出完整提示词。
 
+对话记录持久化在项目根目录 `conversation/`(每个会话一个 JSON 文件,含完整消息与最终提示词),服务重启后自动恢复;该目录已加入 `.gitignore`,不会提交到 git。切换技能不会新建对话——新技能应用于下一条消息,想从头开始请点「新的对话」。
+
 ## 添加新技能
 
 在 `skills/` 下新建目录并放置 `SKILL.md`(YAML frontmatter 提供 `name` 与 `description`):
@@ -51,6 +53,7 @@ skills/
 | GET | `/health` | 健康检查与模型配置状态 |
 | GET | `/api/skills` | 技能列表 |
 | GET/POST | `/api/sessions` | 会话列表 / 创建会话 |
+| GET | `/api/sessions/{id}/messages` | 读取会话完整对话记录 |
 | DELETE | `/api/sessions/{id}` | 删除会话并清理 Agent 记忆 |
 | POST | `/api/chat` | 同步对话 |
 | POST | `/api/chat/stream` | SSE 流式对话(`thinking` / `text` / `done` / `error`) |
@@ -94,6 +97,7 @@ src/
   app.py                    # FastAPI 应用与 API 路由
   agents/deep_agent.py      # 提示词优化 Deep Agent(按技能实例化)
   services/prompt_skills.py # SKILL.md 技能注册表
+  services/session_store.py # 会话与对话记录持久化(conversation/)
   services/agent_backend.py # 限定在 skills 目录的文件后端
   services/llm_configuration.py # 运行时模型配置(.env 持久化)
   schemas/                  # 请求 / 响应模型

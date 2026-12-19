@@ -3,7 +3,6 @@
 import asyncio
 import json
 from contextlib import asynccontextmanager
-from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, AsyncGenerator
 from uuid import UUID, uuid4
@@ -22,6 +21,7 @@ from schemas.requests import (
 )
 from schemas.response import AgentResponse
 from services.llm_configuration import LLMConfigurationService
+from services.session_store import SessionStore
 from utils import setup_logging
 from utils.config import get_settings
 from utils.logger import get_logger
@@ -33,7 +33,7 @@ _WEB_DIR = _PROJECT_ROOT / "web"
 
 _agent_manager: PromptAgentManager | None = None
 _llm_configuration_service: LLMConfigurationService | None = None
-_sessions: dict[str, dict[str, Any]] = {}
+_session_store: SessionStore | None = None
 _agent_reconfigure_lock = asyncio.Lock()
 
 _LLM_NOT_CONFIGURED_DETAIL = {
@@ -47,6 +47,13 @@ def _get_agent_manager() -> PromptAgentManager:
     if _agent_manager is None:
         _agent_manager = PromptAgentManager()
     return _agent_manager
+
+
+def _get_session_store() -> SessionStore:
+    global _session_store
+    if _session_store is None:
+        _session_store = SessionStore()
+    return _session_store
 
 
 def _get_llm_configuration_service() -> LLMConfigurationService:
@@ -76,7 +83,7 @@ async def _get_skill_agent(skill_id: str):
 
 
 def _require_session(session_id: UUID) -> dict[str, Any]:
-    session = _sessions.get(str(session_id))
+    session = _get_session_store().get(str(session_id))
     if session is None:
         raise HTTPException(status_code=404, detail="会话不存在或已过期")
     return session
@@ -86,12 +93,29 @@ def _public_runtime_llm_settings() -> dict[str, Any]:
     return LLMConfigurationService.public_settings()
 
 
+def _chat_history(request: ChatRequest) -> list[dict[str, str]] | None:
+    """Prefer the durable server transcript; fall back to browser-provided context."""
+    stored = _get_session_store().get_messages(str(request.session_id))
+    if stored:
+        return [
+            {"role": message["role"], "content": message["content"]}
+            for message in stored
+            if message.get("role") in {"user", "assistant"} and message.get("content")
+        ]
+    if request.context:
+        return [message.model_dump() for message in request.context.history]
+    return None
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     setup_logging()
     logger.info("Starting Prompt Optimization Assistant")
     skills = _get_agent_manager().registry.list_skills()
     logger.info("Loaded prompt skills: %s", [skill.id for skill in skills])
+    pruned = _get_session_store().prune_empty()
+    if pruned:
+        logger.info("Pruned %s empty conversation(s) left by previous runs", pruned)
     if not get_settings().llm_configured:
         logger.warning("LLM is not configured; chat is disabled until settings are completed")
     try:
@@ -117,33 +141,25 @@ def create_app() -> FastAPI:
 
     @app.get("/api/sessions", tags=["Sessions"])
     async def list_sessions():
-        sessions = sorted(
-            _sessions.values(), key=lambda item: item["updated_at"], reverse=True
-        )
-        return {"sessions": sessions}
+        return {"sessions": _get_session_store().list_sessions()}
 
     @app.post("/api/sessions", tags=["Sessions"])
     async def create_session(request: SessionCreateRequest):
         skill = _get_agent_manager().registry.get(request.skill_id)
         if skill is None:
             raise HTTPException(status_code=404, detail=f"未知技能: {request.skill_id}")
-        session_id = str(uuid4())
-        now = datetime.now(timezone.utc).isoformat()
-        session = {
-            "id": session_id,
-            "skill_id": skill.id,
-            "title": request.title,
-            "created_at": now,
-            "updated_at": now,
-        }
-        _sessions[session_id] = session
-        return session
+        return _get_session_store().create(str(uuid4()), skill.id, request.title)
+
+    @app.get("/api/sessions/{session_id}/messages", tags=["Sessions"])
+    async def get_session_messages(session_id: UUID):
+        _require_session(session_id)
+        return {"messages": _get_session_store().get_messages(str(session_id))}
 
     @app.delete("/api/sessions/{session_id}", tags=["Sessions"])
     async def delete_session(session_id: UUID):
         _require_session(session_id)
         await _get_agent_manager().clear_session(str(session_id))
-        _sessions.pop(str(session_id), None)
+        _get_session_store().delete(str(session_id))
         return {"deleted": True}
 
     @app.get("/api/settings/llm", tags=["Settings"])
@@ -181,33 +197,33 @@ def create_app() -> FastAPI:
 
     @app.post("/api/chat", response_model=AgentResponse, tags=["Chat"])
     async def chat_with_agent(request: ChatRequest):
-        session = _require_session(request.session_id)
+        _require_session(request.session_id)
         agent = await _get_skill_agent(request.skill_id)
-        history = (
-            [message.model_dump() for message in request.context.history]
-            if request.context
-            else None
-        )
+        history = _chat_history(request)
         response = await asyncio.to_thread(
             agent.invoke,
             request.message,
             session_id=str(request.session_id),
             history=history,
         )
-        session["updated_at"] = datetime.now(timezone.utc).isoformat()
-        if session["title"] == "新的对话":
-            session["title"] = request.message.strip()[:40]
+        _get_session_store().append_messages(
+            str(request.session_id),
+            [
+                {"role": "user", "content": request.message},
+                {
+                    "role": "assistant",
+                    "content": response.response,
+                    "final_prompt": response.metadata.get("final_prompt"),
+                },
+            ],
+        )
         return response
 
     @app.post("/api/chat/stream", tags=["Chat"])
     async def chat_with_agent_stream(request: ChatRequest):
-        session = _require_session(request.session_id)
+        _require_session(request.session_id)
         agent = await _get_skill_agent(request.skill_id)
-        history = (
-            [message.model_dump() for message in request.context.history]
-            if request.context
-            else None
-        )
+        history = _chat_history(request)
 
         async def event_generator():
             try:
@@ -223,9 +239,17 @@ def create_app() -> FastAPI:
                     if event.metadata:
                         event_data["metadata"] = event.metadata
                     if event.type.value == "done":
-                        session["updated_at"] = datetime.now(timezone.utc).isoformat()
-                        if session["title"] == "新的对话":
-                            session["title"] = request.message.strip()[:40]
+                        _get_session_store().append_messages(
+                            str(request.session_id),
+                            [
+                                {"role": "user", "content": request.message},
+                                {
+                                    "role": "assistant",
+                                    "content": event.content,
+                                    "final_prompt": event.metadata.get("final_prompt"),
+                                },
+                            ],
+                        )
                     yield f"data: {json.dumps(event_data, ensure_ascii=False)}\n\n"
             except Exception as e:
                 logger.error("Stream generation error: %s", e)

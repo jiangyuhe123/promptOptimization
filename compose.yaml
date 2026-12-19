@@ -10,4 +10,6 @@ services:
       - ./.env:/app/.env
       # 新增/修改技能后重启容器即可生效,无需重新 build
       - ./skills:/app/skills
+      # 对话记录持久化到宿主机 conversation/ 目录(已加入 .gitignore)
+      - ./conversation:/app/conversation
     restart: unless-stopped

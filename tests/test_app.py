@@ -9,6 +9,7 @@ from fastapi.testclient import TestClient
 
 import app as app_module
 from schemas.response import AgentResponse, StreamEvent, StreamEventType
+from services.session_store import SessionStore
 
 SKILL_ID = "z-image-turbo-prompt"
 
@@ -38,8 +39,7 @@ class StubAgent:
 
 
 @pytest.fixture()
-def client():
-    app_module._sessions.clear()
+def client(tmp_path):
     stub = StubAgent()
     manager = SimpleNamespace(
         registry=app_module._get_agent_manager().registry,
@@ -49,12 +49,12 @@ def client():
     )
     with (
         patch.object(app_module, "_agent_manager", manager),
+        patch.object(app_module, "_session_store", SessionStore(tmp_path / "conversation")),
         patch.object(app_module, "_require_llm_configured", lambda: None),
     ):
         with TestClient(app_module.create_app()) as test_client:
             test_client.stub = stub
             yield test_client
-    app_module._sessions.clear()
 
 
 def _create_session(client, skill_id=SKILL_ID):
@@ -126,20 +126,51 @@ def test_delete_session_clears_agent_memory(client):
     assert ("clear", session["id"], None) in client.stub.calls
 
 
-def test_llm_not_configured_returns_503():
-    app_module._sessions.clear()
-    with TestClient(app_module.create_app()) as test_client:
-        with patch.object(app_module, "_require_llm_configured", side_effect=app_module.HTTPException(
-            status_code=503, detail=app_module._LLM_NOT_CONFIGURED_DETAIL
-        )):
-            session = test_client.post("/api/sessions", json={"skill_id": SKILL_ID}).json()
-            response = test_client.post(
-                "/api/chat",
-                json={"message": "hi", "session_id": session["id"], "skill_id": SKILL_ID},
-            )
+def test_llm_not_configured_returns_503(client):
+    session = _create_session(client)
+    with patch.object(app_module, "_require_llm_configured", side_effect=app_module.HTTPException(
+        status_code=503, detail=app_module._LLM_NOT_CONFIGURED_DETAIL
+    )):
+        response = client.post(
+            "/api/chat",
+            json={"message": "hi", "session_id": session["id"], "skill_id": SKILL_ID},
+        )
     assert response.status_code == 503
     assert response.json()["detail"]["code"] == "LLM_NOT_CONFIGURED"
-    app_module._sessions.clear()
+
+
+def test_transcript_persisted_and_reloaded(client):
+    session = _create_session(client)
+    client.post(
+        "/api/chat",
+        json={"message": "一只猫", "session_id": session["id"], "skill_id": SKILL_ID},
+    )
+    messages = client.get(f"/api/sessions/{session['id']}/messages").json()["messages"]
+    assert [m["role"] for m in messages] == ["user", "assistant"]
+    assert messages[0]["content"] == "一只猫"
+    assert messages[1]["content"] == "echo:一只猫"
+
+    # A follow-up turn bootstraps agent history from the durable transcript.
+    client.post(
+        "/api/chat",
+        json={"message": "改成夜晚", "session_id": session["id"], "skill_id": SKILL_ID},
+    )
+    history = client.stub.calls[-1][2]
+    assert history[0] == {"role": "user", "content": "一只猫"}
+    assert history[1] == {"role": "assistant", "content": "echo:一只猫"}
+
+
+def test_stream_transcript_persisted_with_final_prompt(client):
+    session = _create_session(client)
+    with client.stream(
+        "POST",
+        "/api/chat/stream",
+        json={"message": "一只猫", "session_id": session["id"], "skill_id": SKILL_ID},
+    ) as response:
+        list(response.iter_lines())
+    messages = client.get(f"/api/sessions/{session['id']}/messages").json()["messages"]
+    assert messages[-1]["final_prompt"] == "正文"
+    assert client.get("/api/sessions").json()["sessions"][0]["title"] == "一只猫"
 
 
 def test_static_frontend_is_served(client):
