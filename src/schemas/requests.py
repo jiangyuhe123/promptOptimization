@@ -32,7 +32,6 @@ class SessionCreateRequest(BaseModel):
 
 
 class LLMSettingsUpdateRequest(BaseModel):
-    source: Literal["internal", "external"] = "external"
     api_url: str = Field(..., min_length=1, max_length=2000)
     api_key: Optional[str] = Field(default=None, max_length=8000)
     clear_api_key: bool = False
@@ -48,7 +47,6 @@ class LLMSettingsUpdateRequest(BaseModel):
 
 
 class LLMModelsRequest(BaseModel):
-    source: Literal["internal", "external"] = "external"
     api_url: str = Field(..., min_length=1, max_length=2000)
     api_key: Optional[str] = Field(default=None, max_length=8000)
 

@@ -55,11 +55,41 @@ def test_project_ships_z_image_turbo_skill():
     skill = PromptSkillRegistry().get("z-image-turbo-prompt")
     assert skill is not None
     assert "画面内容" in skill.content
-    assert skill.public_payload() == {
-        "id": skill.id,
-        "name": skill.name,
-        "description": skill.description,
-    }
+    payload = skill.public_payload()
+    assert payload["id"] == skill.id
+    assert payload["name"] == skill.name
+    assert payload["description"] == skill.description
+
+
+def test_localized_skill_metadata(tmp_path):
+    skill_dir = tmp_path / "demo-skill"
+    skill_dir.mkdir()
+    (skill_dir / "SKILL.md").write_text(
+        "---\n"
+        "name: demo-skill\n"
+        "description: 默认描述\n"
+        "display_name:\n"
+        "  zh-CN: 演示技能\n"
+        "  en: Demo Skill\n"
+        "description_i18n:\n"
+        "  en: English description\n"
+        "---\n\nbody\n",
+        encoding="utf-8",
+    )
+    skill = PromptSkillRegistry(tmp_path).get("demo-skill")
+    assert skill.display_names == {"zh-CN": "演示技能", "en": "Demo Skill"}
+    assert skill.descriptions == {"en": "English description"}
+    payload = skill.public_payload()
+    assert payload["display_name"]["en"] == "Demo Skill"
+    assert payload["description_i18n"]["en"] == "English description"
+
+
+def test_builtin_skills_have_bilingual_menu_metadata():
+    registry = PromptSkillRegistry()
+    zimage = registry.get("z-image-turbo-prompt")
+    h3 = registry.get("minimax-h3-prompt-standardizer")
+    assert zimage.display_names.get("en") and zimage.descriptions.get("en")
+    assert h3.display_names.get("zh-CN") and h3.descriptions.get("zh-CN")
 
 
 def test_project_ships_minimax_h3_skill():

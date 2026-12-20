@@ -32,11 +32,13 @@ VS Code 中也可以直接在「运行和调试」面板选择 **Prompt Studio: 
 4. 信息足够后输出 `【最终提示词】`,前端渲染为独立卡片,点击「复制」即可粘贴到 ComfyUI 等生成工具。
 5. 继续对话可要求修改,Agent 会重新输出完整提示词。
 
+界面支持多语言(简体中文 / English):在「模型设置」弹窗中切换,选择保存在浏览器本地;首次访问按浏览器语言自动选择。助手回复语言跟随用户输入语言。
+
 对话记录持久化在项目根目录 `conversation/`(每个会话一个 JSON 文件,含完整消息与最终提示词),服务重启后自动恢复;该目录已加入 `.gitignore`,不会提交到 git。切换技能不会新建对话——新技能应用于下一条消息,想从头开始请点「新的对话」。
 
 ## 添加新技能
 
-在 `skills/` 下新建目录并放置 `SKILL.md`(YAML frontmatter 提供 `name` 与 `description`):
+在 `skills/` 下新建目录并放置 `SKILL.md`(YAML frontmatter 提供 `name` 与 `description`;可选 `display_name` 与 `description_i18n` 按语言提供菜单显示名和描述,如 `zh-CN` / `en`,缺省回退到 `name` / `description`):
 
 ```text
 skills/

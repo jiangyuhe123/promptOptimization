@@ -1,6 +1,11 @@
 ---
 name: z-image-turbo-prompt
 description: 将中文或英文创意 brief、角色设定、美术设定、分镜关键帧和现有提示词改写为可直接用于 Z-Image-Turbo 的正向提示词。默认先描述画面内容，再描述摄影风格与画质；适用于 ComfyUI 文生图、人像、商品图、海报和 H3 视频首帧。
+display_name:
+  zh-CN: Z-Image 文生图提示词
+  en: Z-Image Text-to-Image Prompt
+description_i18n:
+  en: Rewrite creative briefs, character/art settings, storyboard keyframes, or existing prompts into copy-ready positive prompts for Z-Image-Turbo. Scene content first, then photographic style and quality; for ComfyUI text-to-image, portraits, product shots, posters, and H3 video first frames.
 ---
 
 # Z-Image-Turbo 提示词 Skill

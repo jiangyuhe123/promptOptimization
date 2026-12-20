@@ -13,11 +13,7 @@ const state = {
   llmConfigured: false,
 };
 
-const EXAMPLES = [
-  "一只猫在窗台上晒太阳",
-  "雨夜街角的时装人像,电影感",
-  "一张咖啡店新品海报,顶部要写“秋日限定”",
-];
+
 
 /* ---------------- Markdown (small safe subset) ---------------- */
 
@@ -131,7 +127,7 @@ async function api(path, options = {}) {
     ...options,
   });
   if (!response.ok) {
-    let detail = `请求失败 (${response.status})`;
+    let detail = t("requestFailed", { status: response.status });
     try {
       const body = await response.json();
       if (typeof body.detail === "string") detail = body.detail;
@@ -163,20 +159,31 @@ async function loadSkills() {
   renderSkills();
 }
 
+function skillDisplayName(skill) {
+  return skill.display_name?.[currentLanguage] || skill.name;
+}
+
+function skillDescription(skill) {
+  return skill.description_i18n?.[currentLanguage] || skill.description;
+}
+
 function renderSkills() {
   const list = $("skill-list");
   list.innerHTML = "";
   for (const skill of state.skills) {
     const card = document.createElement("button");
     card.className = "skill-card" + (skill.id === state.activeSkillId ? " active" : "");
-    card.innerHTML = `<div class="skill-name">${escapeHtml(skill.name)}</div>
-      <div class="skill-desc">${escapeHtml(skill.description)}</div>`;
+    card.title = skill.name;
+    card.innerHTML = `<div class="skill-name">${escapeHtml(skillDisplayName(skill))}</div>
+      <div class="skill-desc">${escapeHtml(skillDescription(skill))}</div>`;
     card.onclick = () => switchSkill(skill.id);
     list.appendChild(card);
   }
   const active = state.skills.find((s) => s.id === state.activeSkillId);
-  $("skill-badge").textContent = active ? active.name : "未选择技能";
-  $("chat-subtitle").textContent = active ? active.description.slice(0, 60) + (active.description.length > 60 ? "…" : "") : "";
+  $("skill-badge").textContent = active ? skillDisplayName(active) : t("noSkillSelected");
+  $("skill-badge").title = active ? active.name : "";
+  const description = active ? skillDescription(active) : "";
+  $("chat-subtitle").textContent = description.slice(0, 60) + (description.length > 60 ? "…" : "");
 }
 
 function switchSkill(skillId) {
@@ -200,28 +207,28 @@ function renderSessions() {
   list.innerHTML = "";
   const visible = state.sessions;
   if (!visible.length) {
-    list.innerHTML = `<div class="session-empty">暂无对话</div>`;
+    list.innerHTML = `<div class="session-empty">${escapeHtml(t("sessionEmpty"))}</div>`;
     return;
   }
   for (const session of visible) {
     const item = document.createElement("button");
     item.className = "session-item" + (session.id === state.sessionId ? " active" : "");
     const skill = state.skills.find((s) => s.id === session.skill_id);
-    if (skill) item.title = `技能:${skill.name}`;
+    if (skill) item.title = t("skillTooltip", { name: skillDisplayName(skill) });
     const title = document.createElement("span");
     title.className = "session-title";
-    title.textContent = session.title;
+    title.textContent = displayTitle(session.title);
     const del = document.createElement("span");
     del.className = "session-delete";
     del.textContent = "✕";
-    del.title = "删除对话";
+    del.title = t("deleteSession");
     del.onclick = async (event) => {
       event.stopPropagation();
       await api(`/api/sessions/${session.id}`, { method: "DELETE" });
       if (session.id === state.sessionId) {
         state.sessionId = null;
         state.messages = [];
-        $("chat-title").textContent = "新的对话";
+        $("chat-title").textContent = t("newChatTitle");
         renderMessages();
       }
       await loadSessions();
@@ -234,7 +241,7 @@ function renderSessions() {
 
 async function openSession(session) {
   state.sessionId = session.id;
-  $("chat-title").textContent = session.title;
+  $("chat-title").textContent = displayTitle(session.title);
   renderSessions();
   try {
     const data = await api(`/api/sessions/${session.id}/messages`);
@@ -245,7 +252,7 @@ async function openSession(session) {
     }));
   } catch {
     state.messages = [];
-    toast("加载对话记录失败");
+    toast(t("loadTranscriptFailed"));
   }
   renderMessages();
 }
@@ -272,7 +279,7 @@ async function newChat() {
   });
   state.sessionId = session.id;
   state.messages = [];
-  $("chat-title").textContent = session.title;
+  $("chat-title").textContent = displayTitle(session.title);
   await loadSessions();
   renderMessages();
   $("input").focus();
@@ -298,11 +305,11 @@ function buildWelcome() {
   welcome.className = "welcome";
   welcome.innerHTML = `
     <div class="welcome-icon">✦</div>
-    <h2>把想法变成优质提示词</h2>
-    <p>直接描述你想要的内容,助手会按技能规范引导你补全细节,最终生成可一键复制的提示词。</p>
+    <h2>${escapeHtml(t("welcomeTitle"))}</h2>
+    <p>${escapeHtml(t("welcomeDesc"))}</p>
     <div class="welcome-examples"></div>`;
   const examples = welcome.querySelector(".welcome-examples");
-  for (const example of EXAMPLES) {
+  for (const example of t("examples")) {
     const chip = document.createElement("button");
     chip.className = "example-chip";
     chip.textContent = example;
@@ -374,10 +381,10 @@ function buildFinalCard(promptText) {
   card.className = "final-card";
   const header = document.createElement("div");
   header.className = "final-card-header";
-  header.innerHTML = `<span>✦ 最终提示词</span>`;
+  header.innerHTML = `<span>${escapeHtml(t("finalPromptTitle"))}</span>`;
   const copyBtn = document.createElement("button");
   copyBtn.className = "copy-btn";
-  copyBtn.textContent = "复制";
+  copyBtn.textContent = t("copy");
   copyBtn.onclick = async () => {
     try {
       await navigator.clipboard.writeText(promptText);
@@ -389,9 +396,9 @@ function buildFinalCard(promptText) {
       document.execCommand("copy");
       area.remove();
     }
-    copyBtn.textContent = "已复制 ✓";
+    copyBtn.textContent = t("copied");
     copyBtn.classList.add("copied");
-    setTimeout(() => { copyBtn.textContent = "复制"; copyBtn.classList.remove("copied"); }, 2000);
+    setTimeout(() => { copyBtn.textContent = t("copy"); copyBtn.classList.remove("copied"); }, 2000);
   };
   header.appendChild(copyBtn);
   const body = document.createElement("div");
@@ -416,7 +423,7 @@ function updateStreamingMessage(message) {
 
 async function sendMessage(text) {
   if (state.streaming) return;
-  if (!state.activeSkillId) { toast("请先选择技能"); return; }
+  if (!state.activeSkillId) { toast(t("selectSkillFirst")); return; }
   if (!state.sessionId) await newChat();
   if (!state.sessionId) return;
 
@@ -443,7 +450,7 @@ async function sendMessage(text) {
       }),
     });
     if (!response.ok) {
-      let detail = `请求失败 (${response.status})`;
+      let detail = t("requestFailed", { status: response.status });
       try {
         const body = await response.json();
         detail = typeof body.detail === "string" ? body.detail : body.detail?.message || detail;
@@ -468,18 +475,18 @@ async function sendMessage(text) {
     }
     if (!assistant.content && !assistant.error) {
       assistant.error = true;
-      assistant.content = "未收到回复,请重试。";
+      assistant.content = t("noReply");
     }
   } catch (error) {
     assistant.error = true;
-    assistant.content = error.message || "网络错误,请重试。";
+    assistant.content = error.message || t("networkError");
     if (error.message?.includes("尚未配置")) openSettings();
   } finally {
     setStreaming(false);
     updateStreamingMessage(assistant);
     loadSessions().then(() => {
       const current = state.sessions.find((s) => s.id === state.sessionId);
-      if (current) $("chat-title").textContent = current.title;
+      if (current) $("chat-title").textContent = displayTitle(current.title);
     });
   }
 }
@@ -494,7 +501,7 @@ function handleEvent(event, assistant) {
     if (event.metadata?.final_prompt) assistant.finalPrompt = event.metadata.final_prompt;
   } else if (event.type === "error") {
     assistant.error = true;
-    assistant.content = event.content || "生成失败,请重试。";
+    assistant.content = event.content || t("generateFailed");
   }
   updateStreamingMessage(assistant);
 }
@@ -513,7 +520,7 @@ async function refreshLlmStatus() {
     const settings = await api("/api/settings/llm");
     state.llmConfigured = settings.configured;
     $("llm-dot").className = "dot " + (settings.configured ? "ok" : "warn");
-    $("llm-status-text").textContent = settings.configured ? `模型:${settings.model}` : "模型未配置";
+    $("llm-status-text").textContent = settings.configured ? t("llmStatusModel", { model: settings.model }) : t("llmNotConfigured");
     $("unconfigured-banner").classList.toggle("hidden", settings.configured);
     return settings;
   } catch {
@@ -527,7 +534,7 @@ async function openSettings() {
     $("set-api-url").value = settings.api_url || "";
     $("set-model").value = settings.model || "";
     $("set-api-key").value = "";
-    $("key-hint").textContent = settings.api_key_configured ? "(已配置,留空保持不变)" : "(如服务需要)";
+    $("key-hint").textContent = settings.api_key_configured ? t("keyHintConfigured") : t("keyHintOptional");
   }
   $("settings-error").classList.add("hidden");
   $("settings-modal").classList.remove("hidden");
@@ -550,7 +557,7 @@ async function saveSettings() {
     await api("/api/settings/llm", { method: "PUT", body: JSON.stringify(payload) });
     await refreshLlmStatus();
     closeSettings();
-    toast("模型设置已保存");
+    toast(t("settingsSaved"));
   } catch (error) {
     errorBox.textContent = error.message;
     errorBox.classList.remove("hidden");
@@ -564,7 +571,7 @@ async function fetchModels() {
   const errorBox = $("settings-error");
   errorBox.classList.add("hidden");
   button.disabled = true;
-  button.textContent = "获取中…";
+  button.textContent = t("fetchingModels");
   try {
     const payload = { api_url: $("set-api-url").value.trim() };
     const key = $("set-api-key").value.trim();
@@ -577,14 +584,14 @@ async function fetchModels() {
       option.value = model;
       datalist.appendChild(option);
     }
-    toast(`发现 ${data.models?.length || 0} 个模型,点击模型输入框选择`);
+    toast(t("modelsFound", { count: data.models?.length || 0 }));
     $("set-model").focus();
   } catch (error) {
     errorBox.textContent = error.message;
     errorBox.classList.remove("hidden");
   } finally {
     button.disabled = false;
-    button.textContent = "获取列表";
+    button.textContent = t("fetchModels");
   }
 }
 
@@ -613,6 +620,7 @@ function bindEvents() {
     }
   });
   $("new-chat").addEventListener("click", newChat);
+  $("set-language").addEventListener("change", (event) => setLanguage(event.target.value));
   $("open-settings").addEventListener("click", openSettings);
   $("banner-settings").addEventListener("click", openSettings);
   $("close-settings").addEventListener("click", closeSettings);
@@ -626,9 +634,29 @@ function bindEvents() {
   });
 }
 
+/* ---------------- Language ---------------- */
+
+function onLanguageChanged() {
+  renderSkills();
+  renderSessions();
+  renderMessages();
+  refreshLlmStatus();
+  const current = state.sessions.find((s) => s.id === state.sessionId);
+  $("chat-title").textContent = current ? displayTitle(current.title) : t("newChatTitle");
+}
+
+// Legacy sessions were stored with the Chinese default title; display it in
+// the active UI language without touching the stored value used for dedup.
+function displayTitle(title) {
+  return title === "新的对话" ? t("newChatTitle") : title;
+}
+
 /* ---------------- Init ---------------- */
 
 async function init() {
+  document.documentElement.lang = currentLanguage;
+  $("set-language").value = currentLanguage;
+  applyStaticTranslations();
   bindEvents();
   await Promise.all([loadSkills(), loadSessions(), refreshLlmStatus()]);
   renderMessages();
@@ -637,5 +665,5 @@ async function init() {
 
 init().catch((error) => {
   console.error(error);
-  toast("初始化失败:" + error.message);
+  toast(t("initFailed") + error.message);
 });

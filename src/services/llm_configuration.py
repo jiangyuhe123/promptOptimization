@@ -15,7 +15,7 @@ from schemas.requests import LLMModelsRequest, LLMSettingsUpdateRequest
 from utils.config import Settings, get_settings
 
 _PROJECT_ROOT = Path(__file__).resolve().parents[2]
-_MANAGED_KEYS = ("LLM_SOURCE", "LLM_API_URL", "LLM_API_KEY", "LLM_MODEL")
+_MANAGED_KEYS = ("LLM_API_URL", "LLM_API_KEY", "LLM_MODEL")
 
 
 class LLMConfigurationService:
@@ -26,7 +26,6 @@ class LLMConfigurationService:
     def public_settings(settings: Settings | None = None) -> dict[str, Any]:
         current = settings or get_settings()
         return {
-            "source": current.llm_source,
             "api_url": current.llm_api_url,
             "model": current.llm_model,
             "api_key_configured": bool(current.llm_api_key),
@@ -61,12 +60,8 @@ class LLMConfigurationService:
 
     def update(self, request: LLMSettingsUpdateRequest) -> None:
         current = get_settings()
-        same_endpoint = (
-            request.source == current.llm_source
-            and request.api_url.rstrip("/") == current.llm_api_url.rstrip("/")
-        )
+        same_endpoint = request.api_url.rstrip("/") == current.llm_api_url.rstrip("/")
         values = {
-            "LLM_SOURCE": request.source,
             "LLM_API_URL": request.api_url.strip(),
             "LLM_MODEL": request.model.strip(),
         }
@@ -85,11 +80,7 @@ class LLMConfigurationService:
     def discover_models(self, request: LLMModelsRequest) -> list[str]:
         current = get_settings()
         api_key = request.api_key.strip() if request.api_key and request.api_key.strip() else ""
-        if (
-            not api_key
-            and request.source == current.llm_source
-            and request.api_url.rstrip("/") == current.llm_api_url.rstrip("/")
-        ):
+        if not api_key and request.api_url.rstrip("/") == current.llm_api_url.rstrip("/"):
             api_key = current.llm_api_key
         models_url = self._models_url(request.api_url)
         headers = {"Accept": "application/json"}
@@ -144,7 +135,7 @@ class LLMConfigurationService:
         if remaining:
             if updated and updated[-1].strip():
                 updated.append("")
-            updated.append("# Managed by Workbench System Setting")
+            updated.append("# Managed by Prompt Studio settings")
             for key in _MANAGED_KEYS:
                 if key in remaining:
                     updated.append(f"{key}={json.dumps(remaining[key], ensure_ascii=False)}")

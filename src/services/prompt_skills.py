@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -19,12 +19,16 @@ class PromptSkill:
     description: str
     content: str
     path: Path
+    display_names: dict[str, str] = field(default_factory=dict)
+    descriptions: dict[str, str] = field(default_factory=dict)
 
     def public_payload(self) -> dict[str, Any]:
         return {
             "id": self.id,
             "name": self.name,
             "description": self.description,
+            "display_name": self.display_names,
+            "description_i18n": self.descriptions,
         }
 
 
@@ -63,7 +67,19 @@ class PromptSkillRegistry:
             description=description,
             content=body.strip(),
             path=skill_file,
+            display_names=_localized_map(frontmatter.get("display_name")),
+            descriptions=_localized_map(frontmatter.get("description_i18n")),
         )
+
+
+def _localized_map(value: Any) -> dict[str, str]:
+    if not isinstance(value, dict):
+        return {}
+    return {
+        str(key): str(text).strip()
+        for key, text in value.items()
+        if isinstance(text, str) and text.strip()
+    }
 
 
 def _split_frontmatter(text: str) -> tuple[dict[str, Any], str]:

@@ -1,6 +1,11 @@
 ---
 name: minimax-h3-prompt-standardizer
 description: Turn anything from a one-line idea, rough prompt, image request, story, script, dialogue, or shot list into clear production-ready MiniMax H3 video prompts. Use whenever a beginner wants H3 prompt normalization, expansion, simplification, shot planning, reference-image labeling, dialogue and sound alignment, or multi-segment prompts. Supports text-to-video and image/reference-driven video. Do not use for actually generating or editing video files.
+display_name:
+  zh-CN: MiniMax H3 视频提示词
+  en: MiniMax H3 Video Prompt
+description_i18n:
+  zh-CN: 把一句话想法、粗糙提示词、故事、剧本、台词或分镜清单整理成可直接使用的 MiniMax H3 视频提示词。支持提示词规范化、扩写、精简、分镜规划、参考图标注、台词与声音对齐、多段分发；适用于文生视频和图生视频。不用于实际生成或剪辑视频文件。
 ---
 
 # MiniMax H3 Prompt Standardizer
