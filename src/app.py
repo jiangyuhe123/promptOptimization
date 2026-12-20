@@ -12,7 +12,7 @@ from fastapi import FastAPI, HTTPException
 from fastapi.responses import StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
-from agents.deep_agent import PromptAgentManager
+from agents.deep_agent import PromptAgentManager, extract_final_prompt
 from schemas.requests import (
     ChatRequest,
     LLMModelsRequest,
@@ -153,7 +153,19 @@ def create_app() -> FastAPI:
     @app.get("/api/sessions/{session_id}/messages", tags=["Sessions"])
     async def get_session_messages(session_id: UUID):
         _require_session(session_id)
-        return {"messages": _get_session_store().get_messages(str(session_id))}
+        messages = _get_session_store().get_messages(str(session_id))
+        for message in messages:
+            # Backfill copy-card data for replies saved before extraction
+            # learned to recognize marker-less delivery blocks.
+            if (
+                message.get("role") == "assistant"
+                and not message.get("final_prompt")
+                and message.get("content")
+            ):
+                final_prompt = extract_final_prompt(message["content"])
+                if final_prompt:
+                    message["final_prompt"] = final_prompt
+        return {"messages": messages}
 
     @app.delete("/api/sessions/{session_id}", tags=["Sessions"])
     async def delete_session(session_id: UUID):

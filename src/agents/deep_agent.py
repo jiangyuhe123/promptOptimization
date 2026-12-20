@@ -1,6 +1,7 @@
 """Prompt optimization Deep Agent built on the deepagents framework."""
 
 import asyncio
+import re
 import time
 from contextvars import ContextVar
 from pathlib import Path
@@ -56,7 +57,8 @@ _BASE_SYSTEM_PROMPT = """你是一位专业的提示词优化助手(Prompt Optim
 5. 信息足够后,严格按技能规范的输出格式生成最终提示词。
 
 **最终交付格式(必须遵守):**
-- 单独一行输出标记 `【最终提示词】`,紧接着输出技能规范定义的完整交付内容;结构、分节和语言以技能规范为准(例如视频技能可能包含任务设定、图片上传顺序、主提示词、防错约束或多个分段)。
+- 只要本轮输出的是完整可使用的成品提示词(而不是提问或讨论),就必须以单独一行的 `【最终提示词】` 标记开头,紧接着输出技能规范定义的完整交付内容;结构、分节和语言以技能规范为准(例如视频技能可能包含任务设定、图片上传顺序、主提示词、防错约束或多个分段)。缺少这个标记,用户界面将无法显示复制按钮。
+- 技能规范中"只要最终提示词就省略解释"的要求,不影响输出 `【最终提示词】` 标记本身。
 - 交付内容必须可以整体复制后直接粘贴到对应生成工具使用,不要在其中混入解释性文字或对话性语句。
 - 交付内容结束后,单独一行输出 `---` 分隔线,之后可以用一两句话说明默认假设或还可以调整的方向。分隔线之后的内容不会被复制。
 - 用户要求修改时,基于上一版修改并重新输出完整的 `【最终提示词】` 区块,不要只给差异。
@@ -88,19 +90,67 @@ def _message_text(message: BaseMessage) -> str:
     return str(content).strip()
 
 
-def extract_final_prompt(text: str) -> str | None:
-    """Extract the copy-ready prompt body following the final-prompt marker.
+_HR_LINE = re.compile(r"^\s*(-{3,}|\*{3,}|_{3,})\s*$")
+# Skill-defined delivery section headers, e.g. 【任务设定】【整体设定】【第1段｜…】
+# The header may carry trailing content on the same line.
+_DELIVERY_SECTION = re.compile(r"^\s*(?:#{1,6}\s*)?【[^】]+】")
+_DELIVERY_START = re.compile(
+    r"^\s*(?:#{1,6}\s*)?【(任务设定|整体设定|图片上传顺序|MiniMax\s*H3\s*主提示词|防错约束|第\s*\d+\s*段[^】]*)】"
+)
 
-    The prompt body ends at the first Markdown horizontal rule or heading after
-    the marker, so trailing advice is not copied along with the prompt.
+
+def extract_final_prompt(text: str) -> str | None:
+    """Extract the copy-ready prompt body from an assistant reply.
+
+    Prefers the explicit 【最终提示词】 marker. When the model omitted the
+    marker but emitted a skill-defined delivery block (【任务设定】/【整体设定】
+    …), falls back to that block so the copy card still appears. The body ends
+    at the first horizontal rule after it, keeping trailing advice out.
     """
-    index = text.rfind(_FINAL_PROMPT_MARKER)
-    if index < 0:
+    lines = text.splitlines()
+
+    marker_index = None
+    for i in range(len(lines) - 1, -1, -1):
+        if _FINAL_PROMPT_MARKER in lines[i]:
+            marker_index = i
+            break
+
+    if marker_index is not None:
+        return _collect_body(lines, marker_index + 1, stop_at_any_hr=True)
+
+    start = None
+    for i, line in enumerate(lines):
+        if _DELIVERY_START.match(line):
+            start = i
+            break
+    if start is None:
         return None
+    # A delivery block without the marker must be substantial to avoid
+    # treating a passing mention of 【任务设定】 as a final deliverable.
+    candidate = _collect_body(lines, start, stop_at_any_hr=False)
+    if candidate is None or len(candidate) < 80:
+        return None
+    return candidate
+
+
+def _collect_body(lines: list[str], start: int, *, stop_at_any_hr: bool) -> str | None:
     body_lines: list[str] = []
-    for line in text[index + len(_FINAL_PROMPT_MARKER):].splitlines():
+    for offset, line in enumerate(lines[start:]):
         stripped = line.strip()
-        if stripped.startswith("#") or stripped in {"---", "***", "___"}:
+        if _HR_LINE.match(line):
+            if stop_at_any_hr:
+                break
+            # Without the marker, internal rules may separate delivery
+            # sections; only a rule followed by non-section prose ends the
+            # block. A trailing rule with nothing after it is dropped.
+            following = [l for l in lines[start + offset + 1:] if l.strip()]
+            if not following:
+                break
+            if not _DELIVERY_SECTION.match(following[0]):
+                break
+        # Headings end a marker-delimited body, but skill delivery sections
+        # (possibly written as Markdown headings) are part of the prompt.
+        if stripped.startswith("#") and not _DELIVERY_SECTION.match(line):
             break
         body_lines.append(line)
     body = "\n".join(body_lines).strip()

@@ -45,6 +45,48 @@ def test_extract_final_prompt_uses_last_marker():
     assert extract_final_prompt(text) == "新版"
 
 
+def test_extract_final_prompt_fallback_delivery_block_without_marker():
+    body = "一只橘猫从沙发跳到窗台。" * 10
+    text = f"时长和对话都记下了,我先写两句占位。\n\n【任务设定】\n5秒｜16:9\n\n【MiniMax H3 主提示词】\n{body}\n\n【防错约束】\n同一只猫。\n\n---\n想改随时说。"
+    extracted = extract_final_prompt(text)
+    assert extracted.startswith("【任务设定】")
+    assert "【防错约束】" in extracted
+    assert "想改随时说" not in extracted
+    assert "占位" not in extracted
+
+
+def test_extract_final_prompt_fallback_multi_segment_heading_sections():
+    body = "清晨土路,两个男孩指着太阳争辩。" * 10
+    text = f"## 【整体设定】\n角色与场景。\n\n## 【第1段｜10秒｜争辩】\n{body}\n\n---\n可以继续写第2段。"
+    extracted = extract_final_prompt(text)
+    assert extracted.startswith("## 【整体设定】")
+    assert "【第1段｜10秒｜争辩】" in extracted
+    assert "可以继续写" not in extracted
+
+
+def test_extract_final_prompt_fallback_keeps_internal_rules_between_segments():
+    body = "草庐内,诸葛亮在地图上划出三分。" * 8
+    text = (
+        f"## 【整体设定】\n角色与场景。\n\n---\n\n## 【第1段｜10秒｜定场】\n{body}\n\n"
+        f"---\n\n【第2段｜12秒｜对策】\n{body}\n\n---\n\n**默认设定说明**:想调整随时说。"
+    )
+    extracted = extract_final_prompt(text)
+    assert "【第1段｜10秒｜定场】" in extracted
+    assert "【第2段｜12秒｜对策】" in extracted
+    assert "默认设定说明" not in extracted
+
+
+def test_extract_final_prompt_fallback_ignores_short_mention():
+    assert extract_final_prompt("我会按【任务设定】的格式输出,先问你一个问题:时长多少?") is None
+
+
+def test_marker_body_keeps_skill_sections_but_stops_at_plain_heading():
+    text = "【最终提示词】\n【任务设定】\n5秒\n\n【主提示词】\n正文\n\n## 修改说明\n略"
+    extracted = extract_final_prompt(text)
+    assert "【任务设定】" in extracted and "【主提示词】" in extracted
+    assert "修改说明" not in extracted
+
+
 def test_system_prompt_embeds_skill_content():
     agent = _agent_without_llm()
     assert "规范正文" in agent._system_prompt

@@ -331,7 +331,7 @@ function buildMessage(message, index) {
     const body = document.createElement("div");
     body.className = "md-body";
     body.innerHTML = message.content
-      ? renderMarkdown(stripFinalBlock(message.content))
+      ? renderMarkdown(stripFinalBlock(message.content, message.finalPrompt))
       : `<span class="typing"><span></span><span></span><span></span></span>`;
     bubble.appendChild(body);
     if (message.finalPrompt) bubble.appendChild(buildFinalCard(message.finalPrompt));
@@ -340,14 +340,24 @@ function buildMessage(message, index) {
   return row;
 }
 
-function stripFinalBlock(content) {
+function stripFinalBlock(content, finalPrompt) {
+  if (!finalPrompt) return content;
   const marker = "【最终提示词】";
   const index = content.lastIndexOf(marker);
-  if (index < 0) return content;
-  const before = content.slice(0, index).trim();
+  let before, rest;
+  if (index >= 0) {
+    before = content.slice(0, index).trim();
+    rest = content.slice(index + marker.length);
+  } else {
+    // Fallback delivery block (e.g. 【任务设定】…) without the marker.
+    const blockIndex = content.indexOf(finalPrompt);
+    if (blockIndex < 0) return content;
+    before = content.slice(0, blockIndex).trim();
+    rest = content.slice(blockIndex + finalPrompt.length);
+  }
   const afterLines = [];
   let started = false;
-  for (const line of content.slice(index + marker.length).split("\n")) {
+  for (const line of rest.split("\n")) {
     const trimmed = line.trim();
     if (!started) {
       if (/^(-{3,}|\*{3,}|_{3,})$/.test(trimmed)) started = true;
