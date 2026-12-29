@@ -68,6 +68,33 @@ skills/
 
 `done` 事件的 `metadata.final_prompt` 为提取出的可复制提示词正文。`/api/chat` 与 `/api/chat/stream` 支持 `autocomplete` 参数(默认 `true`):为 `true` 时本轮不向用户提问,直接补全默认值并输出最终提示词;显式传 `false` 则进入多轮问答引导。
 
+## MCP Server(供其他 Agent 调用)
+
+内置一个标准 MCP server(stdio),让 Claude、Copilot CLI、Cursor 等任意 MCP 客户端直接调用提示词技能,无需经过 Web API:
+
+| 工具 | 说明 |
+|---|---|
+| `list_prompt_skills` | 返回 `skills` 列表(id、名称、中英文描述),`id` 用于下一个工具 |
+| `optimize_prompt` | 传入 `idea`(原始想法)与 `skill_id`,返回 `final_prompt`(可复制成品)与 `response`(完整回复) |
+
+`optimize_prompt` 参数:`autocomplete` 默认 `true`(一次性直出,不提问);传 `false` 进入多轮引导,此时 `final_prompt` 为 `null`、`response` 为编号问题,用返回的 `session_id` 再次调用即可回答或继续修改。模型配置与 Web 应用共用项目 `.env`。
+
+客户端配置示例(把路径换成本项目绝对路径):
+
+```json
+{
+  "mcpServers": {
+    "prompt-skills": {
+      "command": "/path/to/promptOptimization/.venv/bin/python",
+      "args": ["-m", "mcp_server"],
+      "env": { "PYTHONPATH": "/path/to/promptOptimization/src" }
+    }
+  }
+}
+```
+
+也可在 `pip install -e .` 后直接使用控制台命令 `prompt-mcp-server`。手动启动:`PYTHONPATH=src .venv/bin/python -m mcp_server`。
+
 ## 测试
 
 ```bash
@@ -101,6 +128,7 @@ docker run -d -p 8000:8000 --env-file .env \
 ```text
 src/
   app.py                    # FastAPI 应用与 API 路由
+  mcp_server.py             # MCP server(stdio,供其他 Agent 调用技能)
   agents/deep_agent.py      # 提示词优化 Deep Agent(按技能实例化)
   services/prompt_skills.py # SKILL.md 技能注册表
   services/session_store.py # 会话与对话记录持久化(conversation/)

@@ -37,10 +37,12 @@ dependencies = [
     "structlog>=24.1.0",
     "httpx>=0.26.0",
     "openai>=1.0.0",
+    "mcp>=1.2.0,<2",
 ]
 
 [project.scripts]
 prompt-assistant = "app:main"
+prompt-mcp-server = "mcp_server:main"
 
 [project.optional-dependencies]
 dev = [
@@ -58,7 +60,7 @@ dev = [
 where = ["src"]
 
 [tool.setuptools]
-py-modules = ["app"]
+py-modules = ["app", "mcp_server"]
 
 [tool.black]
 line-length = 100
