@@ -40,7 +40,14 @@
           <h1 id="chat-title" data-i18n="newChatTitle">新的对话</h1>
           <p id="chat-subtitle" class="chat-subtitle"></p>
         </div>
-        <span id="skill-badge" class="skill-badge"></span>
+        <div class="header-actions">
+          <span id="skill-badge" class="skill-badge"></span>
+          <label class="autocomplete-toggle" data-i18n-title="autocompleteTooltip" title="默认开启:不再提问,根据你的输入自动补全合理默认值并直接输出可复制的最终提示词;关闭后进入多轮问答引导。">
+            <span data-i18n="autocompleteLabel">自动完成</span>
+            <input id="autocomplete-toggle" type="checkbox" role="switch" checked />
+            <span class="switch-track" aria-hidden="true"></span>
+          </label>
+        </div>
       </header>
 
       <div id="messages" class="messages">

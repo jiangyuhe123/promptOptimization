@@ -23,6 +23,11 @@ class ChatRequest(BaseModel):
         default=None,
         description="Browser chat history used to bootstrap Agent memory after restart",
     )
+    autocomplete: bool = Field(
+        default=True,
+        description="Default true: take the user's input and produce the final copyable prompt in one turn "
+        "without questions. Set false to enter guided multi-turn dialogue.",
+    )
     request_id: UUID = Field(default_factory=uuid4)
 
 

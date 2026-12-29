@@ -11,6 +11,8 @@ const state = {
   messages: [],          // {role, content, finalPrompt?, thinking?, error?}
   streaming: false,
   llmConfigured: false,
+  // Default ON: only an explicit "false" turns autocomplete off (multi-turn).
+  autocomplete: localStorage.getItem("ps.autocomplete") !== "false",
 };
 
 
@@ -355,6 +357,11 @@ function stripFinalBlock(content, finalPrompt) {
   if (index >= 0) {
     before = content.slice(0, index).trim();
     rest = content.slice(index + marker.length);
+    // A multi-section package (its body carries standalone horizontal rules)
+    // is delivered whole in the copy card; don't repeat it in the message body.
+    if (/(^|\n)[ \t]*(-{3,}|\*{3,}|_{3,})[ \t]*(\n|$)/.test(finalPrompt)) {
+      return before;
+    }
   } else {
     // Fallback delivery block (e.g. 【任务设定】…) without the marker.
     const blockIndex = content.indexOf(finalPrompt);
@@ -446,6 +453,7 @@ async function sendMessage(text) {
         message: text,
         session_id: state.sessionId,
         skill_id: state.activeSkillId,
+        autocomplete: state.autocomplete,
         context: { history },
       }),
     });
@@ -620,6 +628,11 @@ function bindEvents() {
     }
   });
   $("new-chat").addEventListener("click", newChat);
+  $("autocomplete-toggle").addEventListener("change", (event) => {
+    state.autocomplete = event.target.checked;
+    localStorage.setItem("ps.autocomplete", String(state.autocomplete));
+    toast(state.autocomplete ? t("autocompleteOn") : t("autocompleteOff"));
+  });
   $("set-language").addEventListener("change", (event) => setLanguage(event.target.value));
   $("open-settings").addEventListener("click", openSettings);
   $("banner-settings").addEventListener("click", openSettings);
@@ -656,6 +669,7 @@ function displayTitle(title) {
 async function init() {
   document.documentElement.lang = currentLanguage;
   $("set-language").value = currentLanguage;
+  $("autocomplete-toggle").checked = state.autocomplete;
   applyStaticTranslations();
   bindEvents();
   await Promise.all([loadSkills(), loadSessions(), refreshLlmStatus()]);

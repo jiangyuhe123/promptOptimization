@@ -18,15 +18,15 @@ class StubAgent:
     def __init__(self):
         self.calls = []
 
-    def invoke(self, message, session_id="default", history=None):
-        self.calls.append((message, session_id, history))
+    def invoke(self, message, session_id="default", history=None, autocomplete=False):
+        self.calls.append((message, session_id, history, autocomplete))
         return AgentResponse(
             response=f"echo:{message}",
             metadata={"skill_id": SKILL_ID},
         )
 
-    async def invoke_stream(self, message, session_id="default", history=None):
-        self.calls.append((message, session_id, history))
+    async def invoke_stream(self, message, session_id="default", history=None, autocomplete=False):
+        self.calls.append((message, session_id, history, autocomplete))
         yield StreamEvent(type=StreamEventType.TEXT, content="思考中")
         yield StreamEvent(
             type=StreamEventType.DONE,
@@ -118,6 +118,44 @@ def test_chat_stream_emits_final_prompt_metadata(client):
     assert events[-1]["metadata"]["final_prompt"] == "正文"
 
 
+def test_chat_forwards_autocomplete_flag(client):
+    session = _create_session(client)
+    # Autocomplete is ON by default: omitting the flag forwards True.
+    client.post(
+        "/api/chat",
+        json={"message": "一只猫", "session_id": session["id"], "skill_id": SKILL_ID},
+    )
+    assert client.stub.calls[-1][3] is True
+
+    # Explicitly turning it off enters multi-turn mode.
+    client.post(
+        "/api/chat",
+        json={
+            "message": "改成夜晚",
+            "session_id": session["id"],
+            "skill_id": SKILL_ID,
+            "autocomplete": False,
+        },
+    )
+    assert client.stub.calls[-1][3] is False
+
+
+def test_chat_stream_forwards_autocomplete_flag(client):
+    session = _create_session(client)
+    with client.stream(
+        "POST",
+        "/api/chat/stream",
+        json={
+            "message": "一只猫",
+            "session_id": session["id"],
+            "skill_id": SKILL_ID,
+            "autocomplete": True,
+        },
+    ) as response:
+        list(response.iter_lines())
+    assert client.stub.calls[-1][3] is True
+
+
 def test_delete_session_clears_agent_memory(client):
     session = _create_session(client)
     response = client.delete(f"/api/sessions/{session['id']}")
@@ -177,3 +215,11 @@ def test_static_frontend_is_served(client):
     response = client.get("/")
     assert response.status_code == 200
     assert "Prompt Studio" in response.text
+
+
+def test_web_assets_revalidate_but_api_does_not(client):
+    # UI assets must revalidate so a stale app.js can't outlive a server change
+    # (e.g. the autocomplete default) and desync the toggle from the request.
+    for path in ("/", "/app.js", "/i18n.js", "/styles.css"):
+        assert client.get(path).headers.get("cache-control") == "no-cache"
+    assert client.get("/api/skills").headers.get("cache-control") is None

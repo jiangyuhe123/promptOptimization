@@ -59,7 +59,10 @@ html, body {
   padding: 10px 8px 4px;
 }
 
-.skill-list { display: flex; flex-direction: column; gap: 6px; }
+.skill-list {
+  display: flex; flex-direction: column; gap: 6px;
+  max-height: 42vh; overflow-y: auto; padding-right: 2px;
+}
 .skill-card {
   text-align: left; border: 1px solid var(--border); background: var(--surface);
   border-radius: 12px; padding: 10px 12px; cursor: pointer;
@@ -120,6 +123,24 @@ html, body {
   background: var(--accent-soft); border: 1px solid #dcdcf6;
   padding: 4px 12px; border-radius: 999px; white-space: nowrap;
 }
+.header-actions { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; justify-content: flex-end; }
+.autocomplete-toggle {
+  display: flex; align-items: center; gap: 7px; cursor: pointer;
+  font-size: 12.5px; color: var(--text-secondary); user-select: none; white-space: nowrap;
+}
+.autocomplete-toggle input { position: absolute; opacity: 0; width: 0; height: 0; }
+.switch-track {
+  width: 34px; height: 20px; border-radius: 999px; background: #d9d9e0;
+  position: relative; transition: background 0.15s ease; flex: none;
+}
+.switch-track::after {
+  content: ""; position: absolute; top: 2px; left: 2px; width: 16px; height: 16px;
+  border-radius: 50%; background: #fff; box-shadow: 0 1px 2px rgba(0, 0, 0, 0.2);
+  transition: transform 0.15s ease;
+}
+.autocomplete-toggle input:checked + .switch-track { background: var(--accent); }
+.autocomplete-toggle input:checked + .switch-track::after { transform: translateX(14px); }
+.autocomplete-toggle input:focus-visible + .switch-track { outline: 2px solid var(--accent); outline-offset: 2px; }
 
 .messages {
   flex: 1; overflow-y: auto; padding: 28px 0 12px;

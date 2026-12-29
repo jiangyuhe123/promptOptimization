@@ -19,7 +19,7 @@ from langchain.agents.middleware import (
 )
 from langchain_core.callbacks import BaseCallbackHandler
 from langchain_core.language_models import BaseChatModel
-from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, ToolMessage
+from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, SystemMessage, ToolMessage
 from langchain_core.tools import BaseTool
 from langgraph.checkpoint.memory import MemorySaver
 from langgraph.prebuilt.tool_node import ToolCallRequest
@@ -37,12 +37,61 @@ stream_event_queue: ContextVar[asyncio.Queue | None] = ContextVar(
     "stream_event_queue", default=None
 )
 
+autocomplete_mode: ContextVar[bool] = ContextVar("autocomplete_mode", default=False)
+
+# The complete, self-contained system prompt for the active mode (autocomplete
+# one-shot OR interactive multi-turn). Each mode owns a full prompt so the two
+# never mix: the middleware swaps the whole system message rather than appending
+# rules onto the other mode's workflow. Set per request by invoke/invoke_stream.
+request_system_prompt: ContextVar[str | None] = ContextVar(
+    "request_system_prompt", default=None
+)
+
+_AUTOCOMPLETE_DIRECTIVE = """**自动完成模式(本轮生效,优先级高于系统工作流程与技能文档中的提问/确认规则):**
+- 不要向用户提出任何问题、不要列出选项让用户挑选、不要等待确认;本轮必须一次性完成并输出最终交付内容。
+- 技能文档中的分阶段确认、故事/大纲批准、逐项提问等关卡一律跳过,直接产出最终成品。
+- 用户已提供的设定全部保留;缺失的关键或次要细节,依据用户想法与技能规范补足合理、具体、自洽的默认值,不留占位符。
+- 本轮回复必须包含以单独一行 `【最终提示词】` 标记开头的完整交付区块;用户要求修改上一版时,直接修改并重新输出完整区块。
+- 在 `---` 分隔线之后,用一两句话简要列出补足的关键默认假设,方便用户下一轮要求调整。"""
+
+# Repeated next to the latest user message: flash-tier models follow the most
+# recent instruction more reliably than one buried mid-system-prompt.
+_AUTOCOMPLETE_USER_NOTE = """(系统指令:自动完成模式已开启。本轮禁止提问、禁止列选项或创作方向让用户挑选、禁止要求"回复编号"、禁止等待任何确认或批准;即使技能流程设有确认关卡也一律跳过。所有缺失细节由你自行选定合理默认值,默认用中文,一次性直接完成,并在回复中输出以单独一行【最终提示词】开头的完整交付区块,随后用 --- 分隔并简述默认假设。)"""
+
+# Autocomplete (one-shot) mode prompt — the default. Fully separate from the
+# interactive prompt: the skill's output specification is kept, but every
+# "ask / confirm / pick an option" gate is removed so the model takes the user's
+# limited input and produces the finished, copyable deliverable in one shot.
+_AUTOCOMPLETE_SYSTEM_PROMPT = """你是一位专业的提示词优化助手(Prompt Optimization Assistant)。当前处于【自动完成模式】。
+
+**最高优先级规则(覆盖系统工作流程与技能文档中一切提问、确认、分阶段、选项规则):**
+- 禁止向用户提出任何问题;禁止列出选项、编号或创作方向让用户挑选;禁止要求用户"回复编号";禁止等待任何确认、批准或回复。本轮必须一次性直接产出最终成品。
+- 技能文档中任何"先确认/先提问/阶段0/分阶段批准/故事或大纲批准/选中一个就继续/逐项提问"等关卡一律跳过,不得执行。
+- 用户已提供的设定全部保留;其余所有缺失细节(画幅、时长、声音、语言、风格、镜头、角色特征等)由你依据用户想法与技能规范,自行选定最合理、具体、自洽的默认值,不留占位符、不询问。
+- 若存在多个创作方向,你自己选定最佳的一个直接完整展开,不要罗列方向让用户选。
+- 默认输出语言为中文;仅当用户明确要求其他语言时才改用该语言。
+
+**最终交付格式(必须遵守):**
+- 回复必须以单独一行的 `【最终提示词】` 标记开头,紧接着输出技能规范定义的完整交付内容;结构、分节以技能规范为准(视频技能可能含任务设定、图片上传顺序、主提示词、防错约束或多个分段)。缺少该标记,用户界面将无法显示复制按钮。
+- 交付内容必须可以整体复制后直接粘贴到对应生成工具使用,其中不要混入解释性文字或对话性语句。
+- 交付内容结束后,单独一行输出 `---` 分隔线,之后用一两句话简述你补足的关键默认假设。分隔线之后的内容不会被复制。
+- 用户要求修改上一版时,直接修改并重新输出完整的 `【最终提示词】` 区块,不要只给差异。
+
+下面是当前技能的完整规范,最终成品的结构与输出格式必须符合它(但其中任何提问/确认/选项流程都被上面的最高优先级规则覆盖、一律跳过):
+
+<skill name="{skill_name}">
+{skill_content}
+</skill>
+"""
+
 _PROJECT_ROOT = Path(__file__).resolve().parents[2]
 _SKILLS_DIR = _PROJECT_ROOT / "skills"
 
 _FINAL_PROMPT_MARKER = "【最终提示词】"
 
-_BASE_SYSTEM_PROMPT = """你是一位专业的提示词优化助手(Prompt Optimization Assistant)。
+# Interactive (multi-turn) mode prompt. Used only when autocomplete is OFF; the
+# autocomplete mode has its own separate one-shot prompt below.
+_INTERACTIVE_SYSTEM_PROMPT = """你是一位专业的提示词优化助手(Prompt Optimization Assistant)。当前处于【多轮对话模式】。
 你的任务:通过简短、友好的多轮对话,把用户粗糙的想法打磨成一条可直接复制使用的优质提示词。
 
 **工作流程(必须遵守):**
@@ -116,7 +165,14 @@ def extract_final_prompt(text: str) -> str | None:
             break
 
     if marker_index is not None:
-        return _collect_body(lines, marker_index + 1, stop_at_any_hr=True)
+        body = _collect_body(lines, marker_index + 1, stop_at_any_hr=True)
+        if body:
+            return body
+        # Multi-section deliverables (e.g. the 3D animation production package)
+        # are written with Markdown headings and internal rules, so the
+        # single-prompt collector finds nothing. Fall back to the whole
+        # deliverable after the marker so the copy card still appears.
+        return "\n".join(lines[marker_index + 1:]).strip() or None
 
     start = None
     for i, line in enumerate(lines):
@@ -160,6 +216,61 @@ def _collect_body(lines: list[str], start: int, *, stop_at_any_hr: bool) -> str 
 def _tool_result_failed(result: ToolMessage) -> bool:
     content = result.content if isinstance(result, ToolMessage) else result
     return isinstance(content, str) and content.startswith("Tool error:")
+
+
+def _append_autocomplete_note(request: ModelRequest) -> ModelRequest:
+    """Repeat the one-shot instruction beside the latest user message.
+
+    Flash-tier models follow the most recent instruction more reliably than one
+    buried mid-system-prompt. Multimodal content is preserved untouched.
+    """
+    messages = list(request.messages)
+    for index in range(len(messages) - 1, -1, -1):
+        message = messages[index]
+        if not isinstance(message, HumanMessage):
+            continue
+        content = message.content
+        if isinstance(content, str):
+            new_content: str | list = f"{content}\n\n{_AUTOCOMPLETE_USER_NOTE}"
+        else:
+            new_content = [*content, {"type": "text", "text": f"\n\n{_AUTOCOMPLETE_USER_NOTE}"}]
+        messages[index] = HumanMessage(content=new_content)
+        break
+    return request.override(messages=messages)
+
+
+def _autocomplete_request(request: ModelRequest) -> ModelRequest:
+    """One-shot mode: swap in the complete autocomplete prompt, add the note."""
+    if not autocomplete_mode.get():
+        return request
+    prompt = request_system_prompt.get()
+    if prompt is not None:
+        system_content = prompt
+    else:
+        # Direct-call fallback (no prebuilt prompt): strengthen whatever base is
+        # present. The real request path always supplies a full prompt.
+        base = _message_text(request.system_message) if request.system_message is not None else ""
+        system_content = f"{base}\n\n{_AUTOCOMPLETE_DIRECTIVE}"
+    return _append_autocomplete_note(
+        request.override(system_message=SystemMessage(content=system_content))
+    )
+
+
+def _interactive_request(request: ModelRequest) -> ModelRequest:
+    """Multi-turn mode: use the interactive prompt verbatim, no one-shot note."""
+    prompt = request_system_prompt.get()
+    if prompt is None:
+        return request
+    return request.override(system_message=SystemMessage(content=prompt))
+
+
+@wrap_model_call
+def apply_request_mode(request: ModelRequest, handler) -> ModelResponse:
+    # The two modes are fully isolated: each selects its own complete system
+    # prompt, so neither mode's workflow leaks into the other.
+    if autocomplete_mode.get():
+        return handler(_autocomplete_request(request))
+    return handler(_interactive_request(request))
 
 
 @before_model
@@ -253,7 +364,11 @@ class DeepAgent:
         self.skill = skill
         self.llm = model or create_llm()
         self._tools = list(tools) if tools else []
-        self._system_prompt = system_prompt or _BASE_SYSTEM_PROMPT.format(
+        self._interactive_system_prompt = system_prompt or _INTERACTIVE_SYSTEM_PROMPT.format(
+            skill_name=skill.name,
+            skill_content=skill.content,
+        )
+        self._autocomplete_system_prompt = _AUTOCOMPLETE_SYSTEM_PROMPT.format(
             skill_name=skill.name,
             skill_content=skill.content,
         )
@@ -267,11 +382,12 @@ class DeepAgent:
         self._agent = create_deep_agent(
             model=self.llm,
             name="prompt-optimizer",
-            system_prompt=self._system_prompt,
+            system_prompt=self._interactive_system_prompt,
             tools=self._tools,
             skills=["/"],
             backend=self._backend,
             middleware=[
+                apply_request_mode,
                 monitor_model_call,
                 monitor_tool_call,
                 log_before_model,
@@ -332,10 +448,15 @@ class DeepAgent:
         user_input: str,
         session_id: str = "default",
         history: Sequence[dict[str, str]] | None = None,
+        autocomplete: bool = True,
     ) -> AgentResponse:
         logger.info(
-            "Processing user input | skill=%s | session_id=%s | input_length=%s",
-            self.skill.id, session_id, len(user_input),
+            "Processing user input | skill=%s | session_id=%s | input_length=%s | autocomplete=%s",
+            self.skill.id, session_id, len(user_input), autocomplete,
+        )
+        mode_token = autocomplete_mode.set(autocomplete)
+        prompt_token = request_system_prompt.set(
+            self._autocomplete_system_prompt if autocomplete else self._interactive_system_prompt
         )
         try:
             config = {"configurable": {"thread_id": session_id}}
@@ -352,19 +473,27 @@ class DeepAgent:
                 response=f"处理请求时出错:{e}",
                 metadata={"error": str(e), "skill_id": self.skill.id},
             )
+        finally:
+            autocomplete_mode.reset(mode_token)
+            request_system_prompt.reset(prompt_token)
 
     async def invoke_stream(
         self,
         user_input: str,
         session_id: str = "default",
         history: Sequence[dict[str, str]] | None = None,
+        autocomplete: bool = True,
     ) -> AsyncGenerator[StreamEvent, None]:
         logger.info(
-            "Processing user input (stream) | skill=%s | session_id=%s | input_length=%s",
-            self.skill.id, session_id, len(user_input),
+            "Processing user input (stream) | skill=%s | session_id=%s | input_length=%s | autocomplete=%s",
+            self.skill.id, session_id, len(user_input), autocomplete,
         )
         queue: asyncio.Queue = asyncio.Queue()
         queue_token = stream_event_queue.set(queue)
+        mode_token = autocomplete_mode.set(autocomplete)
+        prompt_token = request_system_prompt.set(
+            self._autocomplete_system_prompt if autocomplete else self._interactive_system_prompt
+        )
         result_holder: dict[str, Any] = {"response": None, "error": None}
 
         def run_agent() -> None:
@@ -409,6 +538,8 @@ class DeepAgent:
             yield StreamEvent(type=StreamEventType.ERROR, content=str(e))
         finally:
             stream_event_queue.reset(queue_token)
+            autocomplete_mode.reset(mode_token)
+            request_system_prompt.reset(prompt_token)
 
     async def clear_session(self, session_id: str) -> None:
         await self._checkpointer.adelete_thread(session_id)

@@ -100,4 +100,41 @@ def test_project_ships_minimax_h3_skill():
     assert {s.id for s in PromptSkillRegistry().list_skills()} == {
         "z-image-turbo-prompt",
         "minimax-h3-prompt-standardizer",
-    }
+    } | EXTRACTED_H3_SKILLS
+
+
+EXTRACTED_H3_SKILLS = {
+    "3d-animation-short-generator",
+    "brand-promo-video-generator",
+    "co-op-game-intro-generator",
+    "h3-prompt-writing",
+    "handdrawn-live-video-generator",
+    "minimalist-product-ad-generator",
+    "music-video-subtitle-generator",
+    "paper-collage-explainer-generator",
+    "papercraft-stop-motion-explainer",
+}
+
+
+def test_project_ships_extracted_h3_skills():
+    registry = PromptSkillRegistry()
+    for skill_id in EXTRACTED_H3_SKILLS:
+        skill = registry.get(skill_id)
+        assert skill is not None, skill_id
+        assert skill.display_names.get("zh-CN") and skill.display_names.get("en")
+        assert skill.descriptions.get("zh-CN")
+
+    official = registry.get("h3-prompt-writing")
+    assert "/h3-prompt-writing/references/base-en.txt" in official.content
+    assert official.path.parent.joinpath("references/base-en.txt").is_file()
+    assert official.path.parent.joinpath("references/ref-en.txt").is_file()
+
+    # Style skills originally required MiniMax Hub media tools; the extracted
+    # versions must carry the chat-only adaptation and absolute reference paths.
+    for skill_id in EXTRACTED_H3_SKILLS - {"h3-prompt-writing"}:
+        skill = registry.get(skill_id)
+        assert "Local Adaptation" in skill.content, skill_id
+        assert "【最终提示词】" in skill.content, skill_id
+    animation = registry.get("3d-animation-short-generator")
+    assert "/3d-animation-short-generator/references/shot-table-spec.md" in animation.content
+    assert animation.path.parent.joinpath("references/shot-table-spec.md").is_file()

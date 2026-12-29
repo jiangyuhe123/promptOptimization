@@ -8,7 +8,7 @@ from typing import Any, AsyncGenerator
 from uuid import UUID, uuid4
 
 import uvicorn
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
@@ -127,6 +127,18 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
 def create_app() -> FastAPI:
     app = FastAPI(title="Prompt Optimization Assistant", lifespan=lifespan)
 
+    @app.middleware("http")
+    async def revalidate_web_assets(request: Request, call_next):
+        # Force the browser to revalidate the UI assets (HTML/JS/CSS) on every
+        # load. Without this, a cached app.js can keep running after the server
+        # changes (e.g. the autocomplete default), so the toggle and the request
+        # body fall out of sync. StaticFiles still answers 304 when unchanged.
+        response = await call_next(request)
+        path = request.url.path
+        if not path.startswith("/api") and path != "/health":
+            response.headers["Cache-Control"] = "no-cache"
+        return response
+
     @app.get("/health", tags=["Health"])
     async def health_check():
         return {
@@ -217,6 +229,7 @@ def create_app() -> FastAPI:
             request.message,
             session_id=str(request.session_id),
             history=history,
+            autocomplete=request.autocomplete,
         )
         _get_session_store().append_messages(
             str(request.session_id),
@@ -243,6 +256,7 @@ def create_app() -> FastAPI:
                     request.message,
                     session_id=str(request.session_id),
                     history=history,
+                    autocomplete=request.autocomplete,
                 ):
                     event_data: dict[str, Any] = {
                         "type": event.type.value,
