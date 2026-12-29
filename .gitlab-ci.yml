@@ -1,0 +1,4 @@
+include:
+  - project: '$CI_TEMPLATE_PROJECT'  
+    ref: '$CI_TEMPLATE_REF'
+    file: 'workflows/sdp-python-service.yml'
